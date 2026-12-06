@@ -420,16 +420,47 @@ function textPrompt(kind,text){
 - 레시피를 찾을 수 없으면 {"error":"이유"}.
 ${text?'--- 글 ---\n'+text.slice(0,20000)+'\n--- 끝 ---':''}`;
 }
-async function gemini(parts){
-  const body=JSON.stringify({contents:[{parts}],generationConfig:{responseMimeType:'application/json',temperature:0.2}});
-  const r=await http('POST',`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(S.model||'gemini-flash-latest')}:generateContent`,body,S.key);
-  if(r.status!==200)return{ok:false,err:apiErr(r)};
+function parseAIText(t){
+  t=String(t||'').trim().replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'');
+  try{return{ok:true,v:JSON.parse(t)}}catch(e){return{ok:false,err:'AI 답을 읽지 못했어요. 다시 시도해 주세요.'}}
+}
+const GURL=(m,stream)=>`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(S.model||'gemini-flash-latest')}:${stream?'streamGenerateContent?alt=sse':'generateContent'}`;
+async function callGemini(parts,gc){
+  const body=JSON.stringify({contents:[{parts}],generationConfig:gc});
+  if(A){
+    const r=await http('POST',GURL(S.model,false),body,S.key);
+    if(r.status!==200)return{ok:false,status:r.status,err:apiErr(r)};
+    try{const j=JSON.parse(r.body);return parseAIText((j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join(''))}
+    catch(e){return{ok:false,err:'AI 답을 읽지 못했어요. 다시 시도해 주세요.'}}
+  }
+  // 웹(아이폰): 조금씩 받아 오는 방식이라 오래 걸려도 사파리가 연결을 끊지 않는다
+  let res;
+  try{res=await fetch(GURL(S.model,true),{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':S.key},body})}
+  catch(e){return{ok:false,status:0,err:'연결이 끊겼어요. 정리하는 동안 화면을 켜 두고 레시피 서랍 화면에 머물러 주세요.'}}
+  if(!res.ok){const txt=await res.text().catch(()=>'');return{ok:false,status:res.status,err:apiErr({status:res.status,body:txt})}}
+  let text='',buf='',err='';
   try{
-    const j=JSON.parse(r.body);
-    let t=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('').trim();
-    t=t.replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'');
-    return{ok:true,v:JSON.parse(t)};
-  }catch(e){return{ok:false,err:'AI 답을 읽지 못했어요. 다시 시도해 주세요.'}}
+    const rd=res.body.getReader(),dec=new TextDecoder();
+    for(;;){
+      const {done,value}=await rd.read();if(done)break;
+      buf+=dec.decode(value,{stream:true});
+      let i;while((i=buf.indexOf('\n'))>=0){
+        const line=buf.slice(0,i).trim();buf=buf.slice(i+1);
+        if(!line.startsWith('data:'))continue;
+        try{const j=JSON.parse(line.slice(5));if(j.error)err=j.error.message||'오류';text+=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.thought?'':(p.text||'')).join('')}catch(e){}
+      }
+    }
+  }catch(e){return{ok:false,status:0,err:'연결이 끊겼어요. 정리하는 동안 화면을 켜 두고 레시피 서랍 화면에 머물러 주세요.'}}
+  if(err)return{ok:false,status:500,err};
+  return parseAIText(text);
+}
+async function gemini(parts){
+  const video=parts.some(p=>p.file_data);
+  const gc={responseMimeType:'application/json',temperature:0.2};
+  if(video)gc.mediaResolution='MEDIA_RESOLUTION_LOW'; // 영상은 낮은 화질로 보면 더 빠르고 저렴하다
+  let r=await callGemini(parts,gc);
+  if(!r.ok&&gc.mediaResolution&&r.status===400){delete gc.mediaResolution;r=await callGemini(parts,gc)}
+  return r;
 }
 function normAI(v,extra){
   return Object.assign({title:String(v.title||''),category:CATS.includes(v.category)?v.category:'기타',servings:String(v.servings||''),time:String(v.time||''),
@@ -470,7 +501,7 @@ async function extract(){
     if(S.key){
       let res;
       if(S.video){
-        prog('영상을 보면서 레시피 정리 중… (1~2분 걸릴 수 있어요)');
+        prog(A?'영상을 보면서 레시피 정리 중… (1~2분 걸릴 수 있어요)':'영상을 보면서 정리 중… 1~2분 동안 화면을 켜 두고 이 화면에 머물러 주세요');
         res=await gemini([{file_data:{file_uri:watch}},{text:buildPrompt(meta,true)}]);
         if(!res.ok&&meta.desc){prog('영상 분석이 안 돼서 설명란으로 정리 중…');res=await gemini([{text:buildPrompt(meta,false)}])}
       }else if(meta.desc){prog('레시피 정리 중…');res=await gemini([{text:buildPrompt(meta,false)}])}
