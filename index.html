@@ -6,7 +6,7 @@
 <title>레시피 서랍</title>
 <meta name="theme-color" content="#faf7f2">
 <meta name="apple-mobile-web-app-title" content="레시피 서랍">
-<link rel="manifest" href="manifest.webmanifest">
+<script>(function(){var l=document.createElement("link");l.rel="manifest";l.href=/Android/i.test(navigator.userAgent)?"manifest-android.webmanifest":"manifest.webmanifest";document.head.appendChild(l)})()</script>
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
 :root{--bg:#faf7f2;--card:#fff;--ink:#1f1a17;--mut:#8a7f76;--line:#efe7de;--soft:#f6f1ea;--acc:#e0603a;--acc2:#fde9e1;--accd:#b8462a;--gold:#e9a23b;--green:#3f7a5a}
@@ -1126,7 +1126,7 @@ if(!A){
   setStep(1,'STEP 02. 공유 → 링크 복사','영상 아래 공유 버튼을 누르고 ‘링크 복사’를 선택하세요.');
   setStep(2,'STEP 03. 레시피 서랍에서 + 누르기','복사한 링크를 찾아 ‘이 영상 레시피 정리하기’가 바로 떠요.');
   const em=$('#empty');if(em)em.innerHTML='<h3>서랍이 비어 있어요</h3>유튜브에서 <b>링크를 복사</b>한 뒤, 아래 <b>+ 버튼</b>을 눌러 보세요.';
-  try{const q=new URLSearchParams(location.search).get('add');if(q){shared=q;history.replaceState(null,'',location.pathname)}}catch(e){}
+  try{const P=new URLSearchParams(location.search),q=[P.get('add'),P.get('u'),P.get('t')].filter(Boolean).join('\n');if(q){shared=q;history.replaceState(null,'',location.pathname)}}catch(e){}
   try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist().catch(()=>{})}catch(e){}
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&keyPending&&$('#m_key')){keyPending=false;$('#m_key').focus();toast('복사한 키를 칸에 붙여넣어 주세요')}});
   idbOpen().then(idbAll).then(()=>{if(IMG.size)render()});
