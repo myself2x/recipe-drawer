@@ -271,6 +271,34 @@ textarea{resize:vertical;min-height:120px}
 .sbox .fr{font-size:12px;color:#6b6159;background:var(--soft);border-radius:8px;padding:3px 8px;white-space:nowrap;max-width:7.5em;overflow:hidden;text-overflow:ellipsis}
 .slinks{display:flex;justify-content:center;gap:18px;margin-top:14px}
 .slinks button{border:0;background:none;color:#6b6159;font-size:14px;text-decoration:underline;min-height:44px}
+.fbtns{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:14px}
+.fbtns button{min-height:78px;border-radius:16px;border:1.5px solid var(--line);background:var(--card);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:13px;font-weight:700}
+.fbtns .ico{color:var(--accd)}
+.fchips{display:flex;flex-wrap:wrap;gap:8px}
+.fchips button{min-height:40px;padding:0 12px 0 14px;border-radius:20px;border:0;background:var(--ink);color:#fff;font-size:14px;display:flex;align-items:center;gap:6px}
+.fchips button span{opacity:.7}
+.fsec{font-size:13px;font-weight:800;color:#6b6159;margin:18px 0 8px}
+.seg{display:flex;gap:6px}
+.seg button{min-height:38px;padding:0 12px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);font-size:13px}
+.seg button.on{background:var(--ink);border-color:var(--ink);color:#fff;font-weight:700}
+.sug{display:block;width:100%;text-align:left;padding:14px 16px;background:var(--card);border:1.5px solid var(--line);border-radius:16px;margin-bottom:10px}
+.sug .h{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.sug b{font-size:16px}
+.sug .u{display:block;font-size:13px;color:#4a423c;margin-top:4px}
+.sug .n{display:block;font-size:12px;font-weight:700;margin-top:4px;color:var(--green)}
+.sug .n.need{color:var(--accd)}
+.dmine{display:flex;gap:12px;align-items:center;width:100%;text-align:left;padding:10px;background:var(--card);border:1.5px solid var(--line);border-radius:16px;margin-bottom:10px}
+.dmine .th{width:64px;height:64px;border-radius:12px;flex:none;background:linear-gradient(145deg,#e8b58f,#d08a5d);position:relative;overflow:hidden}
+.dmine .th img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.vc{display:flex;gap:12px;background:var(--card);border:1.5px solid var(--line);border-radius:16px;padding:10px;margin-bottom:12px}
+.vc .vt{width:124px;height:70px;border-radius:10px;background:#d8b48d;position:relative;flex:none;overflow:hidden;border:0;padding:0}
+.vc .vt img{width:100%;height:100%;object-fit:cover;display:block}
+.vc .vt span{position:absolute;right:5px;bottom:5px;font-size:11px;font-weight:700;color:#fff;background:rgba(31,26,23,.85);border-radius:4px;padding:1px 5px}
+.vc b{font-size:14px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.vc .vm{font-size:12px;color:#6b6159;margin-top:3px}
+.vc .vs{margin-top:8px;min-height:36px;padding:0 12px;border-radius:10px;border:0;background:var(--accd);color:#fff;font-size:13px;font-weight:700}
+.vc .vs.ok{background:#e6f1eb;color:var(--green)}
+.qyt{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:50px;margin-top:14px;border-radius:14px;border:1.5px dashed var(--line);background:none;font-weight:700;color:var(--ink)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -314,6 +342,7 @@ textarea{resize:vertical;min-height:120px}
   </div>
   <div class="chips" id="chips"></div>
   <div id="list" class="grid"></div>
+  <button class="qyt hide" id="qyt"><svg class="ico" style="color:#c4302b"><use href="#i-play"/></svg><span id="qytl"></span></button>
   <div class="empty hide" id="empty"><h3>서랍이 비어 있어요</h3>유튜브 앱에서 <b>공유 → 레시피 서랍</b>을 누르거나, 아래 <b>추가</b> 버튼을 눌러 보세요.</div>
 </div></section>
 
@@ -582,12 +611,12 @@ ${text?'--- 글 ---\n'+text.slice(0,20000)+'\n--- 끝 ---':''}`;
 }
 function parseAIText(t){
   t=String(t||'').trim().replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'');
-  try{return{ok:true,v:JSON.parse(t)}}catch(e){return{ok:false,err:'AI 답을 읽지 못했어요. 다시 시도해 주세요.'}}
+  try{return{ok:true,v:JSON.parse(t)}}catch(e){return{ok:false,raw:t,err:'AI 답을 읽지 못했어요. 다시 시도해 주세요.'}}
 }
 const GURL=(m,stream)=>`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(S.model||'gemini-flash-latest')}:${stream?'streamGenerateContent?alt=sse':'generateContent'}`;
 function sseText(raw){let text='',err='';for(const ln of String(raw).split('\n')){const line=ln.trim();if(!line.startsWith('data:'))continue;try{const j=JSON.parse(line.slice(5));if(j.error)err=j.error.message||'오류';text+=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.thought?'':(p.text||'')).join('')}catch(e){}}return{text,err}}
-async function callGemini(parts,gc){
-  const body=JSON.stringify({contents:[{parts}],generationConfig:gc});
+async function callGemini(parts,gc,tools){
+  const body=JSON.stringify(Object.assign({contents:[{parts}],generationConfig:gc},tools?{tools}:{}));
   if(A){
     // 조금씩 받아 오는 방식: 오래 걸려도 연결이 놀고 있지 않아 끊기지 않는다
     let r=await http('POST',GURL(S.model,true),body,S.key);
@@ -742,6 +771,7 @@ function render(){
   $('#count').textContent=visible.length+'개';
   $('#empty').classList.toggle('hide',recipes.length>0);
   $('#qclr').classList.toggle('hide',!q);
+  $('#qyt').classList.toggle('hide',!q);if(q)$('#qytl').textContent=`‘${$('#q').value.trim()}’ 유튜브에서 레시피 찾기`;
   $('#list').innerHTML=list.length||!recipes.length?list.map(r=>{
     const src=safeSrc(thumbOf(r));
     const bd=isEdited(r)?'내 버전':r.source==='mine'?'우리 집':r.source==='shared'?'받은 레시피':'';
@@ -846,6 +876,135 @@ function openMore(r){
     </div>`,()=>openView(r.id,true));
 }
 
+/* ---------- 냉장고 재료로 요리 찾기 ---------- */
+const STAPLES=['소금','간장','국간장','진간장','양조간장','설탕','식용유','올리브유','참기름','들기름','고춧가루','다진 마늘','다진마늘','마늘','후추','후춧가루','깨','통깨','물','올리고당','물엿','맛술','미림','식초','된장','고추장','액젓','멸치액젓','까나리액젓','굴소스','다시다','소고기다시다','쌀','밥'];
+let F=Object.assign({items:[],staples:true,time:'any'},store.get('fridge',{}));
+const saveF=()=>store.set('fridge',F);
+function fAdd(t){
+  let parts=String(t||'').split(/[,\n·、/]+/).map(x=>x.trim()).filter(Boolean);
+  if(parts.length===1&&/\s/.test(parts[0])&&parts[0].split(/\s+/).length>=3)parts=parts[0].split(/\s+/);
+  for(let x of parts){x=x.replace(/\s*\d.*$/,'').replace(/[.。!?]+$/,'').trim();if(x&&x.length<=15&&!F.items.some(i=>nk(i)===nk(x)))F.items.push(x)}
+  saveF();
+}
+function openFridge(){
+  const T=[['15','15분'],['30','30분'],['any','상관없음']];
+  showSheet(`<div class="shtop"><h2>냉장고에 뭐가 있나요?</h2><button class="x" data-a="close" aria-label="닫기">✕</button></div>
+    <p class="small" style="margin:0">있는 재료로 만들 수 있는 요리와 유튜브 영상을 찾아 드려요</p>
+    <div class="fbtns"><button data-a="fphoto"><svg class="ico"><use href="#i-cam"/></svg>냉장고 사진</button><button data-mic="fin"><svg class="ico"><use href="#i-mic"/></svg>말로 넣기</button><button data-a="fshop"><svg class="ico"><use href="#i-bag"/></svg>장 본 것</button></div>
+    <p class="small" id="fmsg" style="margin:8px 0 0"></p>
+    <form class="search" id="fform" style="margin-top:12px"><input id="fin" placeholder="재료 입력 (예: 애호박, 두부)" aria-label="재료 입력" enterkeyhint="done"><button type="submit" class="btn dark" style="min-height:40px;padding:0 16px;border-radius:12px;flex:none;white-space:nowrap">넣기</button></form>
+    <div class="fsec" style="display:flex;justify-content:space-between;align-items:center"><span>넣은 재료 ${F.items.length}개${F.items.length?' · 누르면 빠져요':''}</span>${F.items.length?'<button class="pill" data-a="fclear" style="min-height:34px">모두 빼기</button>':''}</div>
+    <div class="fchips">${F.items.map(x=>`<button data-a="fx" data-v="${esc(x)}" aria-label="${esc(x)} 빼기">${esc(x)}<span aria-hidden="true">✕</span></button>`).join('')||'<span class="small">아직 없어요. 위에서 넣어 주세요.</span>'}</div>
+    <label class="chk" style="margin-top:16px"><input type="checkbox" data-a="fstaple"${F.staples?' checked':''}> <span>기본양념은 집에 있어요<span class="small" style="display:block;font-weight:400">소금·간장·설탕·기름·고춧가루·마늘·밥 등</span></span></label>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--soft);border-radius:14px;padding:10px 12px;margin-top:12px"><b style="font-size:14px">조리 시간</b><span class="seg">${T.map(([v,l])=>`<button data-a="ftime" data-v="${v}" class="${F.time===v?'on':''}">${l}</button>`).join('')}</span></div>
+    <button class="btn pri full" data-a="fgo" style="margin-top:16px;min-height:56px;font-size:16px">이 재료로 요리 찾기</button>`);
+  const f=$('#fform');if(f)f.addEventListener('submit',e=>{e.preventDefault();const v=$('#fin').value;if(!v.trim())return;fAdd(v);openFridge();setTimeout(()=>$('#fin')&&$('#fin').focus(),30)});
+}
+async function fridgePhoto(b64){
+  const m=$('#fmsg');if(m)m.textContent='사진 속 재료를 알아보는 중…';
+  const ask='사진 속 냉장고·식탁에 보이는 식재료 이름만 한국어로 골라. 요리에 쓰는 재료만, 양념병과 포장 브랜드 이름은 빼. JSON 하나만: {"items":["재료"]}';
+  let v=null,err='';
+  if(S.key){const r=await gemini([{inline_data:{mime_type:'image/jpeg',data:b64}},{text:ask}]);if(r.ok)v=r.v;else err=r.err}
+  else{const r=await nanoGen(ask,b64);if(r.ok)v=pickJSON(r.text);else err=String(r.text)}
+  const it=v&&Array.isArray(v.items)?v.items.map(String).filter(Boolean):[];
+  if(!it.length){const mm=$('#fmsg');if(mm)mm.textContent='재료를 알아보지 못했어요'+(err?': '+err.slice(0,80):'')+'. 글자로 넣어 주세요.';return}
+  fAdd(it.join(','));openFridge();toast(`사진에서 재료 ${it.length}개를 찾았어요`);
+}
+function fHave(name){
+  const n=nk(name).replace(/\(.*?\)/g,'');if(!n)return true;
+  if(F.items.some(i=>{const k=nk(i);return k&&(n.includes(k)||k.includes(n))}))return 'mine';
+  if(F.staples&&STAPLES.some(x=>n===nk(x)||(nk(x).length>=2&&n.includes(nk(x)))))return 'staple';
+  return false;
+}
+function drawerMatches(){
+  return recipes.filter(r=>!r.dislike&&r.ingredients.length).map(r=>{
+    const st=r.ingredients.map(i=>fHave(i.name));
+    return{r,miss:r.ingredients.filter((i,k)=>!st[k]).map(i=>i.name),mine:st.filter(x=>x==='mine').length};
+  }).filter(x=>x.mine&&x.miss.length<=2).sort((a,b)=>a.miss.length-b.miss.length||b.mine-a.mine||(b.r.rating||0)-(a.r.rating||0)).slice(0,5);
+}
+let sugCache=null,sugTok=0;
+const needTxt=n=>!n.length?'더 살 것 없어요':n.length===1?`${n[0]}만 있으면 돼요`:`${n.slice(0,3).join('·')} ${n.length}개만 더 있으면 돼요`;
+function openSuggest(){
+  const key=JSON.stringify([F.items,F.staples,F.time]);
+  const dm=drawerMatches();
+  const ai=sugCache&&sugCache.key===key?sugCache:null;
+  let aiHtml;
+  if(ai&&ai.err)aiHtml=`<p class="small" style="color:var(--accd)">${esc(ai.err)}</p>`;
+  else if(ai)aiHtml=ai.dishes.map(d=>`<button class="sug" data-a="fdish" data-q="${esc(d.name+' 레시피')}" data-t="${esc(d.name)}"><span class="h"><b>${esc(d.name)}</b><span class="small" style="flex:none">${esc(d.time||'')}</span></span>${d.uses.length?`<span class="u">${esc(d.uses.join(' · '))} 사용</span>`:''}${d.why?`<span class="u" style="color:var(--mut)">${esc(d.why)}</span>`:''}<span class="n${d.need.length?' need':''}">${esc(needTxt(d.need))}</span></button>`).join('')+'<button class="pill" data-a="fmore" style="display:block;margin:4px auto 0;min-height:44px">다른 요리 더 추천받기</button>';
+  else if(S.key||nanoOK())aiHtml='<div class="prog"><span class="spin"></span><span>AI가 요리를 고르는 중…</span></div>';
+  else aiHtml=`<p class="small">AI 추천을 받으려면 마이 탭에서 Gemini 키를 연결하거나 폰 내장 AI를 내려받아 주세요. 지금은 재료 이름으로 바로 영상을 찾을 수 있어요.</p><button class="sug" data-a="fdish" data-q="${esc(F.items.slice(0,3).join(' ')+' 요리')}" data-t="${esc(F.items.slice(0,3).join(' · '))}"><b>${esc(F.items.slice(0,3).join(' · '))} 요리 영상 찾기</b></button>`;
+  showSheet(`<div class="shtop"><h2>지금 만들 수 있어요</h2><button class="x" data-a="back" aria-label="재료 고치기">✕</button></div>
+    <p class="small" style="margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(F.items.join(' · '))}</p>
+    ${dm.length?`<div class="fsec">내 서랍에서</div>${dm.map(x=>{const src=safeSrc(thumbOf(x.r));return `<button class="dmine" data-a="fmine" data-id="${esc(x.r.id)}"><span class="th">${src?`<img src="${esc(src)}" alt="" onerror="this.remove()">`:''}</span><span style="flex:1;min-width:0"><b style="display:block;font-size:15px">${esc(x.r.title)}</b><span class="small" style="color:${x.miss.length?'var(--accd)':'var(--green)'};font-weight:700">${x.miss.length?esc(needTxt(x.miss)):'재료 모두 있어요'}</span><span class="small" style="display:block">${esc([x.r.time,x.r.rating?'★ '+x.r.rating:'',x.r.cooked?x.r.cooked+'번 해 먹음':''].filter(Boolean).join(' · '))}</span></span></button>`}).join('')}`:''}
+    <div class="fsec">AI 추천 · 누르면 유튜브 영상을 찾아요</div><div id="sugai">${aiHtml}</div>`,()=>openFridge());
+  if(!ai&&(S.key||nanoOK()))runSuggest(key);
+}
+async function runSuggest(key){
+  const tok=++sugTok;
+  const ask=`냉장고에 있는 재료: ${F.items.join(', ')}.\n${F.staples?'기본양념(소금·간장·설탕·식용유·참기름·고춧가루·마늘)과 밥은 있다고 쳐.\n':''}${F.time==='any'?'':`조리 시간은 ${F.time}분 안쪽.\n`}이 재료를 최대한 많이 쓰는, 한국 가정에서 만들기 쉬운 요리 5개를 추천해. 이름은 유튜브에서 레시피를 검색하기 좋은 흔한 이름으로 써. 없는 재료가 꼭 필요하면 need에 최소한으로 적어.\nJSON 하나만 출력: {"dishes":[{"name":"요리 이름","uses":["쓰는 재료"],"need":["더 필요한 재료"],"time":"20분","why":"한 줄 설명"}]}`;
+  let v=null,err='';
+  if(S.key){const r=await gemini([{text:ask}]);if(r.ok)v=r.v;else err=r.err}
+  if(!v&&nanoOK()){const r=await nanoGen(ask);if(r.ok)v=pickJSON(r.text);else err=err||String(r.text)}
+  if(tok!==sugTok)return;
+  const dishes=(v&&Array.isArray(v.dishes)?v.dishes:[]).map(d=>({name:String(d.name||'').trim(),uses:(Array.isArray(d.uses)?d.uses:[]).map(String),need:(Array.isArray(d.need)?d.need:[]).map(String).filter(x=>!fHave(x)),time:String(d.time||''),why:String(d.why||'')})).filter(d=>d.name).slice(0,6);
+  sugCache=dishes.length?{key,dishes}:{key,err:'요리를 추천하지 못했어요'+(err?': '+err.slice(0,100).replace(/[.。\s]+$/,''):'')+'. 다시 시도해 주세요.'};
+  if($('#sugai'))openSuggest();
+}
+/* 유튜브 검색 */
+let vCache={},vCur={q:'',t:'',from:null},vSort='rel',vSaving='',vTok=0;
+function numK(t){t=String(t||'').replace(/조회수|회|views?|,|\s/gi,'');const m=t.match(/([\d.]+)(억|만|천|[KMB])?/i);if(!m)return 0;const u={'억':1e8,'만':1e4,'천':1e3,k:1e3,m:1e6,b:1e9}[(m[2]||'').toLowerCase()]||1;return parseFloat(m[1])*u}
+const secs=l=>String(l||'').split(':').reduce((a,x)=>a*60+(+x||0),0);
+function walkVR(o,out){if(!o||typeof o!=='object'||out.length>=20)return;if(o.videoRenderer&&o.videoRenderer.videoId){out.push(o.videoRenderer);return}for(const k in o)walkVR(o[k],out)}
+async function ytSearch(q){
+  const r=await http('GET','https://www.youtube.com/results?hl=ko&gl=KR&search_query='+encodeURIComponent(q),'','');
+  if(r.status!==200)return{ok:false,err:apiErr(r)};
+  const d=grabJSON(r.body,'var ytInitialData')||grabJSON(r.body,'ytInitialData');
+  const out=[];walkVR(d,out);
+  const tx=x=>x?(x.simpleText||(x.runs||[]).map(r=>r.text).join('')):'';
+  const v=out.map(x=>({id:x.videoId,title:tx(x.title),ch:tx(x.ownerText||x.longBylineText),len:tx(x.lengthText),views:tx(x.shortViewCountText||x.viewCountText).replace(/^조회수\s*/,'')})).filter(x=>x.id&&x.len);
+  return v.length?{ok:true,v}:{ok:false,err:'검색 결과를 읽지 못했어요'};
+}
+async function aiVideoSearch(q){
+  const ask=`구글 검색으로 유튜브에서 "${q}" 한국어 요리 영상을 찾아, 실제로 있는 영상 6개를 골라. 주소는 https://www.youtube.com/watch?v=영상ID 형태로 정확히 써. 지어내지 마.\nJSON 하나만 출력: {"videos":[{"url":"주소","title":"제목","channel":"채널"}]}`;
+  const r=await callGemini([{text:ask}],{temperature:0.2},[{google_search:{}}]);
+  const v=r.ok?r.v:pickJSON(r.raw);
+  const list=(v&&Array.isArray(v.videos)?v.videos:[]).map(x=>({id:vidId(String(x.url||'')),title:String(x.title||''),ch:String(x.channel||''),len:'',views:''})).filter(x=>x.id);
+  const seen={};const u=list.filter(x=>!seen[x.id]&&(seen[x.id]=1));
+  return u.length?{ok:true,v:u}:{ok:false,err:r.ok||r.raw?'영상을 찾지 못했어요':r.err};
+}
+function openVideos(q,t,from){
+  if(from===undefined)from=vCur.q===q?vCur.from:null;
+  vCur={q,t,from};const c=vCache[q];
+  let body;
+  if(!c)body=`<div class="prog"><span class="spin"></span><span>유튜브에서 찾는 중…</span></div>`;
+  else if(!c.ok)body=`<p class="small" style="color:var(--accd)">${esc(c.err)}</p>`;
+  else{
+    let v=c.v.slice();
+    if(vSort==='view')v.sort((a,b)=>numK(b.views)-numK(a.views));
+    if(vSort==='short')v=v.filter(x=>x.len&&secs(x.len)<=600);
+    body=(v.map(x=>{const have=recipes.some(r=>r.videoId===x.id),saving=vSaving===x.id&&busy,u='https://www.youtube.com/watch?v='+x.id;
+      return `<div class="vc"><button class="vt" data-a="vopen" data-u="${u}" aria-label="영상 보기"><img src="https://i.ytimg.com/vi/${esc(x.id)}/mqdefault.jpg" alt="" loading="lazy" onerror="this.closest('.vc').remove()">${x.len?`<span>${esc(x.len)}</span>`:''}</button>
+        <div style="flex:1;min-width:0"><b>${esc(x.title)}</b><div class="vm">${esc([x.ch,x.views?'조회수 '+x.views:''].filter(Boolean).join(' · '))}</div>
+        ${have?'<button class="vs ok" disabled>✓ 서랍에 있어요</button>':saving?'<button class="vs ok" disabled>정리 중…</button>':`<button class="vs" data-a="vsave" data-u="${u}" data-id="${esc(x.id)}">정리해서 저장</button>`}</div></div>`}).join('')||'<p class="small">조건에 맞는 영상이 없어요.</p>');
+  }
+  const S3=[['rel','관련도순'],['view','조회수순'],['short','10분 이하']];
+  showSheet(`<div class="shtop"><h2>${esc(t)}</h2><button class="x" data-a="back" aria-label="뒤로">✕</button></div>
+    <p class="small" style="margin:0 0 10px">유튜브에서 찾은 영상${c&&c.ok&&c.ai?' (AI가 찾은 결과라 가끔 틀릴 수 있어요)':''}</p>
+    ${c&&c.ok&&!c.ai?`<div class="seg" style="margin-bottom:12px">${S3.map(([k,l])=>`<button data-a="vsort" data-v="${k}" class="${vSort===k?'on':''}">${l}</button>`).join('')}</div>`:''}
+    <div id="vlist">${body}</div>
+    <button class="btn full" data-a="vyt" data-q="${esc(q)}" style="margin-top:6px">유튜브 앱에서 더 보기</button>`,from==='sug'?()=>openSuggest():null);
+  if(!c)runVideos(q,t);
+}
+async function runVideos(q,t){
+  const tok=++vTok;let r={ok:false,err:''};
+  if(A)r=await ytSearch(q);
+  if(!r.ok&&S.key){const g=await aiVideoSearch(q);if(g.ok){g.ai=true;r=g}else if(!r.err)r=g}
+  if(!r.ok&&!r.err)r.err='여기서는 영상 목록을 바로 보여 줄 수 없어요. 아래 ‘유튜브 앱에서 더 보기’로 찾은 뒤 링크를 복사해 추가해 주세요.';
+  if(!r.ok&&!A&&!S.key)r.err='아이폰·웹에서 영상 목록을 보려면 마이 탭에서 Gemini 키를 연결해 주세요. 아래 버튼으로 유튜브에서 바로 찾을 수도 있어요.';
+  vCache[q]=r;
+  if(tok===vTok&&$('#vlist')&&vCur.q===q)openVideos(q,t);
+}
+
 /* ---------- 요리 모드 ---------- */
 let ck=null,tmr=null,wl=null;
 function stepIngs(r,t){const T=nk(t);return r.ingredients.filter(i=>{const n=nk(i.name).replace(/\(.*?\)/g,'');return n&&(T.includes(n)||(n.length>=3&&T.includes(n.slice(0,2))))}).map(i=>i.name+(i.amount?' '+scaleAmt(i.amount,scale):''))}
@@ -943,6 +1102,7 @@ $('#filein').addEventListener('change',async e=>{
     const dataUrl=await resize(file,photoMode==='ocr'?1600:1080);
     const b64=dataUrl.split(',')[1];
     if(photoMode==='ocr'){await fillFromPhoto(b64);return}
+    if(photoMode==='fridge'){await fridgePhoto(b64);return}
     readForm();
     const old=draft.photo;
     draft.photo=await storeImage(draft.id||'new',dataUrl);
@@ -986,6 +1146,7 @@ function startVoice(target){
 window.onVoice=t=>{
   if(t===null){alertMsg('음성 인식을 쓸 수 없어요. 구글 음성 입력이 설치돼 있는지 확인해 주세요.');return}
   if(!t||!voiceTarget)return;
+  if(voiceTarget==='fin'){fAdd(t.replace(/\s*(그리고|이랑|하고|랑|와|과)\s+/g,','));openFridge();toast('재료를 넣었어요');return}
   const el=document.getElementById(voiceTarget);if(!el)return;
   el.value=(el.value.trim()?el.value.trim()+'\n':'')+t;
 };
@@ -1128,7 +1289,7 @@ function renderMy(msg){
       <p class="small" id="bmsg"></p>
     </div>
     <button class="btn full" data-go="guide" style="margin-top:12px"><svg class="ico"><use href="#i-bulb"/></svg>사용 방법 보기</button>
-    <p class="small" style="text-align:center;margin-top:16px">레시피 서랍 1.7</p>`;
+    <p class="small" style="text-align:center;margin-top:16px">레시피 서랍 1.8</p>`;
 }
 async function testKey(){
   $('#kmsg').textContent='확인 중…';
@@ -1176,6 +1337,7 @@ document.addEventListener('click',async e=>{
   const mic=e.target.closest('[data-mic]');if(mic){startVoice(mic.dataset.mic);return}
 });
 async function readClip(){try{if(A&&A.readClipboard)return A.readClipboard()||'';return await navigator.clipboard.readText()}catch(e){return''}}
+$('#qyt').addEventListener('click',()=>{const q=$('#q').value.trim();if(q)openVideos(q+' 레시피',q,null)});
 $('#qclr').addEventListener('click',e=>{e.preventDefault();$('#q').value='';render()});
 $('#hclip').addEventListener('click',e=>{const x=e.target.closest('[data-clipx]');if(x){e.stopPropagation();store.set('clipSkip',x.dataset.clipx);$('#hclip').innerHTML='';return}const g=e.target.closest('[data-clipgo]');if(g){$('#hclip').innerHTML='';openLinkSheet(g.dataset.clipgo,true)}});
 $('#q').addEventListener('input',render);
@@ -1190,6 +1352,7 @@ $('#fab').addEventListener('click',async()=>{
   const c=(await readClip()).trim();const mm=c.match(/https?:\/\/\S+/);const clip=mm&&vidId(mm[0])&&!recipes.some(r=>r.videoId===vidId(mm[0]))?mm[0]:'';
   showSheet(`<div class="shtop"><h2>레시피 추가</h2><button class="x" data-a="close" aria-label="닫기">✕</button></div>
   <div class="menu">${clip?`<div class="clipcard"><div style="font-size:14px;font-weight:600;color:#6b5a3c">복사해 둔 유튜브 링크를 찾았어요</div><div class="small" style="margin:4px 0 10px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${esc(clip)}</div><button class="btn pri full" data-a="clipgo" data-u="${esc(clip)}">이 영상 레시피 정리하기</button></div>`:''}
+    <button data-a="m_fridge"><span class="sq"><svg class="ico"><use href="#i-search"/></svg></span><span><b>냉장고 재료로 찾기</b><small>있는 재료로 만들 요리와 유튜브 영상을 찾아요</small></span></button>
     <button data-a="m_yt"><span class="sq"><svg class="ico"><use href="#i-link"/></svg></span><span><b>링크 붙여넣기</b><small>카톡·블로그에서 받은 유튜브 링크</small></span></button>
     <button data-a="m_mine"><span class="sq"><svg class="ico"><use href="#i-pen"/></svg></span><span><b>나만의 레시피 직접 쓰기</b><small>우리 집 레시피를 기록해요</small></span></button>
     <button data-a="m_photo"><span class="sq"><svg class="ico"><use href="#i-cam"/></svg></span><span><b>사진으로 등록</b><small>요리책·손글씨 사진을 AI가 읽어요${S.key||nanoOK()?'':' (AI 필요)'}</small></span></button>
@@ -1222,10 +1385,26 @@ $('#sheet').addEventListener('click',async e=>{
   if(a==='clipgo'){openLinkSheet(el.dataset.u,true);return}
   if(a==='go'){extract();return}
   if(a==='xcancel'){runTok++;busy=false;awake(false);stageOff();prog('');const g2=$('#go');if(g2)g2.disabled=false;toast('정리를 취소했어요');return}
-  if(a==='bghide'){hideOv();toast('정리가 끝나면 바로 보여 드릴게요');return}
+  if(a==='bghide'){if(backFn)back();else hideOv();toast('정리가 끝나면 바로 보여 드릴게요');return}
   if(a==='opt'){$('#opts').classList.toggle('hide');return}
   if(a==='paste'){const t=(await readClip()).trim();if(t)$('#url').value=t;else{$('#url').focus();toast('주소 칸을 길게 눌러 붙여넣어 주세요.',null,null,true)}return}
   if(a==='m_mine'){openEdit(newMine(),true);return}
+  if(a==='m_fridge'){openFridge();return}
+  if(a==='fadd'){fAdd($('#fin').value);$('#fin').value='';openFridge();setTimeout(()=>$('#fin')&&$('#fin').focus(),30);return}
+  if(a==='fx'){F.items=F.items.filter(x=>x!==el.dataset.v);saveF();openFridge();return}
+  if(a==='fclear'){F.items=[];saveF();openFridge();return}
+  if(a==='fstaple'){F.staples=!F.staples;saveF();openFridge();return}
+  if(a==='ftime'){F.time=el.dataset.v;saveF();openFridge();return}
+  if(a==='fshop'){const b=shop.filter(x=>x.done).map(x=>x.name);if(!b.length){toast('장보기에서 산 것으로 체크한 재료가 없어요',null,null,true);return}const n0=F.items.length;fAdd(b.join(','));openFridge();const n=F.items.length-n0;toast(n?`산 재료 ${n}개를 넣었어요`:'산 재료가 이미 다 들어 있어요');return}
+  if(a==='fphoto'){if(!S.key&&!nanoOK()){$('#fmsg').textContent='사진으로 넣으려면 마이 탭에서 Gemini 키를 연결하거나 폰 내장 AI를 내려받아 주세요.';return}pickPhoto('fridge');return}
+  if(a==='fgo'){if(!F.items.length){toast('재료를 하나 이상 넣어 주세요',null,null,true);return}openSuggest();return}
+  if(a==='fmore'){sugCache=null;openSuggest();return}
+  if(a==='fdish'){openVideos(el.dataset.q,el.dataset.t,'sug');return}
+  if(a==='fmine'){const id=el.dataset.id;openView(id);backFn=()=>openSuggest();return}
+  if(a==='vsort'){vSort=el.dataset.v;openVideos(vCur.q,vCur.t);return}
+  if(a==='vopen'){openExt(el.dataset.u);return}
+  if(a==='vyt'){openExt('https://www.youtube.com/results?search_query='+encodeURIComponent(el.dataset.q));return}
+  if(a==='vsave'){if(busy){toast('다른 레시피를 정리하고 있어요. 끝난 뒤 눌러 주세요',null,null,true);return}const q=vCur.q,t=vCur.t,fr=vCur.from;vSaving=el.dataset.id;openLinkSheet(el.dataset.u,true);backFn=()=>openVideos(q,t,fr);return}
   if(a==='m_photo'){if(!S.key&&!nanoOK()){go('my');renderMy('사진으로 등록하려면 폰 내장 AI를 내려받거나 Gemini 키를 연결해 주세요.');return}openEdit(newMine(),true);pickPhoto('ocr');return}
   if(a==='m_voice'){openEdit(newMine(),true);readForm();openDictation();return}
   if(a==='ocr'){if(!S.key&&!nanoOK()){$('#fillmsg').textContent='사진으로 채우려면 마이 탭에서 폰 내장 AI를 내려받거나 Gemini 키를 연결해 주세요.';return}readForm();pickPhoto('ocr');return}
