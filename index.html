@@ -336,6 +336,7 @@ textarea{resize:vertical;min-height:120px}
   </header>
   <label class="search"><svg class="ico" style="color:var(--mut)"><use href="#i-search"/></svg><input id="q" type="search" placeholder="요리 이름이나 냉장고 재료로 찾기" aria-label="레시피 검색"><button class="clr hide" id="qclr" aria-label="검색어 지우기">✕</button></label>
   <div id="hclip"></div>
+  <div id="later"></div>
   <div class="lhead" style="margin:20px 0 10px">
     <h2>내 서랍 <span class="cnt" id="count">0개</span></h2>
     <select id="sort" aria-label="정렬"><option value="new">최근 저장순</option><option value="rate">★ 만족도 높은순</option><option value="cook">자주 해 먹은 순</option><option value="name">이름순</option></select>
@@ -406,7 +407,7 @@ const store={
 };
 let recipes=store.get('recipes',[]).map(fix);
 let shop=store.get('shop',[]);
-let S=Object.assign({key:'',model:'gemini-flash-latest',video:true},store.get('settings',{}));
+let S=Object.assign({key:'',groq:'',model:'gemini-flash-latest',video:true},store.get('settings',{}));
 let have=new Set(),doneSteps=new Set();
 let cat='전체',view='home',openId=null,scale=1,busy=false,draft=null,voiceTarget=null,photoMode=null,backFn=null;
 function fix(r){return Object.assign({source:'youtube',ingredients:[],steps:[],tips:'',memo:'',photo:'',fav:false,rating:0,dislike:false,cooked:0,lastCooked:0,original:null,createdAt:Date.now()},r)}
@@ -450,7 +451,7 @@ function safeSrc(u){return /^(https:\/\/|file:\/\/|data:image\/)/.test(u||'')?u:
 /* ---------- 폰 내장 AI (안드로이드, Gemini Nano) ---------- */
 let nano=A&&A.aiCheck?'checking':'none',nanoDl='';
 const aiWaits={};let aiSeq=0;
-const nanoOK=()=>nano==='available';
+const nanoOK=()=>false; // 폰 내장 AI는 정리 품질이 낮아 쓰지 않는다 (2.0)
 window.onAi=(id,ok,text)=>{const w=aiWaits[id];if(w){delete aiWaits[id];w({ok,text})}};
 window.onAiStatus=st=>{
   const prev=nano;nano=String(st||'');
@@ -588,7 +589,7 @@ function parseRecipeText(text,meta){
 /* ---------- Gemini ---------- */
 const SCHEMA=`{"title":"요리 이름","category":"${CATS.join('|')} 중 하나","servings":"기준 인분 숫자만 또는 빈 문자열","time":"예: 30분 또는 빈 문자열","ingredients":[{"name":"재료","amount":"분량(숫자로 시작, 예: 300g, 2큰술, 1/2개)"}],"steps":["단계"],"tips":"팁·대체 재료·주의점 또는 빈 문자열"}`;
 function buildPrompt(meta,withVideo){
-  return `너는 요리 레시피 정리 도우미야. ${withVideo?'첨부한 유튜브 요리 영상의 내용과 아래 설명란을 함께 참고해서':'아래 유튜브 영상의 설명란을 참고해서'} 레시피를 한국어로 정리해.
+  return `너는 요리 레시피 정리 도우미야. ${withVideo?'첨부한 유튜브 요리 영상의 내용과 아래 설명란을 함께 참고해서':'아래 유튜브 영상의 설명란과 자막을 참고해서'} 레시피를 한국어로 정리해.
 규칙:
 - 영상이나 설명란에 실제로 나온 내용만 써. 재료나 분량을 지어내지 마. 분량을 모르면 빈 문자열.
 - 설명란과 영상의 분량이 다르면 설명란을 따르고 tips에 차이를 적어.
@@ -600,7 +601,10 @@ function buildPrompt(meta,withVideo){
 채널: ${meta.channel||'(알 수 없음)'}
 --- 설명란 ---
 ${(meta.desc||'(설명란 없음)').slice(0,20000)}
---- 끝 ---`;
+--- 끝 ---${!withVideo&&meta.transcript?`
+--- 자막 (영상에서 말한 내용) ---
+${meta.transcript.slice(0,12000)}
+--- 끝 ---`:''}`;
 }
 function textPrompt(kind,text){
   return `너는 요리 레시피 정리 도우미야. ${kind==='photo'?'첨부한 사진(요리책 페이지, 손글씨 메모 등)에 적힌 레시피 글자를 읽어서':'아래 글(말로 받아 적은 내용일 수 있음)을 읽고'} 레시피를 한국어로 정리해.
@@ -613,14 +617,15 @@ function parseAIText(t){
   t=String(t||'').trim().replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'');
   try{return{ok:true,v:JSON.parse(t)}}catch(e){return{ok:false,raw:t,err:'AI 답을 읽지 못했어요. 다시 시도해 주세요.'}}
 }
-const GURL=(m,stream)=>`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(S.model||'gemini-flash-latest')}:${stream?'streamGenerateContent?alt=sse':'generateContent'}`;
+const GURL=(m,stream)=>`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m||S.model||'gemini-flash-latest')}:${stream?'streamGenerateContent?alt=sse':'generateContent'}`;
 function sseText(raw){let text='',err='';for(const ln of String(raw).split('\n')){const line=ln.trim();if(!line.startsWith('data:'))continue;try{const j=JSON.parse(line.slice(5));if(j.error)err=j.error.message||'오류';text+=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.thought?'':(p.text||'')).join('')}catch(e){}}return{text,err}}
-async function callGemini(parts,gc,tools){
+async function callGemini(parts,gc,tools,model){
+  const M=model||S.model;
   const body=JSON.stringify(Object.assign({contents:[{parts}],generationConfig:gc},tools?{tools}:{}));
   if(A){
     // 조금씩 받아 오는 방식: 오래 걸려도 연결이 놀고 있지 않아 끊기지 않는다
-    let r=await http('POST',GURL(S.model,true),body,S.key);
-    if(r.status===0){await new Promise(z=>setTimeout(z,1500));r=await http('POST',GURL(S.model,true),body,S.key)}
+    let r=await http('POST',GURL(M,true),body,S.key);
+    if(r.status===0){await new Promise(z=>setTimeout(z,1500));r=await http('POST',GURL(M,true),body,S.key)}
     if(r.status!==200)return{ok:false,status:r.status,err:apiErr(r)};
     const o=sseText(r.body);
     if(o.err)return{ok:false,status:500,err:o.err};
@@ -629,7 +634,7 @@ async function callGemini(parts,gc,tools){
   }
   // 웹(아이폰): 조금씩 받아 오는 방식이라 오래 걸려도 사파리가 연결을 끊지 않는다
   let res;
-  try{res=await fetch(GURL(S.model,true),{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':S.key},body})}
+  try{res=await fetch(GURL(M,true),{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':S.key},body})}
   catch(e){return{ok:false,status:0,err:'연결이 끊겼어요. 정리하는 동안 화면을 켜 두고 레시피 서랍 화면에 머물러 주세요.'}}
   if(!res.ok){const txt=await res.text().catch(()=>'');return{ok:false,status:res.status,err:apiErr({status:res.status,body:txt})}}
   let text='',buf='',err='';
@@ -648,12 +653,96 @@ async function callGemini(parts,gc,tools){
   if(err)return{ok:false,status:500,err};
   return parseAIText(text);
 }
+/* 서버가 붐빌 때: 같은 모델로 간격을 늘려 다시 시도 → 그래도 막히면 Flash-Lite로 바꿔 시도 */
+const LITE='gemini-flash-lite-latest';
+let geminiNote=null;
+const gBusy=r=>!r.ok&&(r.status===503||r.status===429||r.status===500||r.status===502||/high demand|overload|unavailable|try again later|exhausted|quota|rate limit/i.test(r.err||''));
+const wait=ms=>new Promise(z=>setTimeout(z,ms));
+/* Groq: 설명란·자막 같은 글 정리를 맡는다 (무료 한도가 넉넉하다) */
+const GROQ_URL='https://api.groq.com/openai/v1/chat/completions';
+const GROQ_MODELS=['openai/gpt-oss-120b','llama-3.3-70b-versatile'];
+async function groqCall(prompt){
+  let last={ok:false,err:'Groq 키가 없어요'};
+  for(const m of GROQ_MODELS){
+    const body=JSON.stringify({model:m,messages:[{role:'user',content:prompt}],temperature:0.2,response_format:{type:'json_object'}});
+    let r;
+    if(A)r=await http('POST',GROQ_URL,body,S.groq);
+    else{try{const res=await fetch(GROQ_URL,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+S.groq},body});r={status:res.status,body:await res.text()}}catch(e){r={status:0,body:String(e&&e.message||e)}}}
+    if(r.status===200){let v=null;try{v=pickJSON(JSON.parse(r.body).choices[0].message.content)}catch(e){}if(v)return{ok:true,v,via:'groq'};last={ok:false,err:'Groq 답을 읽지 못했어요'};continue}
+    let err;try{err=JSON.parse(r.body).error.message}catch(e){err=r.status?'HTTP '+r.status:'연결이 끊겼어요'}
+    last={ok:false,status:r.status,err};
+    if(r.status===401)return last;
+  }
+  return last;
+}
+/* 글 정리: Groq 먼저, 없거나 실패하면 Gemini */
+async function textAI(prompt){
+  let r=null;
+  if(S.groq){r=await groqCall(prompt);if(r.ok)return r}
+  if(S.key){const g=await gemini([{text:prompt}]);if(g.ok){g.via='ai';return g}if(!r)r=g;else r.err+=' / Gemini: '+g.err}
+  return r||{ok:false,err:'AI 키가 없어요. 마이 탭에서 Groq나 Gemini 키를 연결해 주세요.'};
+}
+const thinRecipe=v=>{const n=normAI(v);return n.ingredients.length<3||n.steps.length<2};
+/* 나중에 정리: 한도가 막혀 정리 못 한 영상을 모아 둔다 */
+let later=store.get('later',[]);
+function saveLater(){store.set('later',later)}
+function addLater(url,id,title){if(!later.some(x=>x.id===id)){later.unshift({url,id,title:title||'',at:Date.now()});saveLater()}}
+function cleanLater(){const n=later.length;later=later.filter(x=>!recipes.some(r=>r.videoId===x.id));if(later.length!==n)saveLater()}
+function geminiWait(){const ms=['gemini-flash-latest',LITE,S.model].map(m=>quotaLeft(m||'')).filter(x=>x>=0);const mm=Math.min(...ms);return mm}
+function renderLater(){
+  const box=$('#later');if(!box)return;cleanLater();
+  if(!later.length){box.innerHTML='';return}
+  const w=Math.min(quotaLeft(S.model||'gemini-flash-latest'),quotaLeft(LITE));
+  box.innerHTML=`<button class="hclip" data-a2="later" style="background:var(--soft);color:var(--ink)"><span class="sq" style="background:var(--ink)"><svg class="ico" style="color:#fff"><use href="#i-clock"/></svg></span><span style="flex:1;min-width:0"><b>나중에 정리할 영상 ${later.length}개</b><small style="color:#6b6159">${w?`약 ${hm(w)} 뒤 Gemini 한도가 풀려요`:'지금 정리할 수 있어요 · 눌러서 보기'}</small></span><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>`;
+}
+function openLater(){
+  cleanLater();
+  const w=Math.min(quotaLeft(S.model||'gemini-flash-latest'),quotaLeft(LITE));
+  showSheet(`<div class="shtop"><h2>나중에 정리</h2><button class="x" data-a="close" aria-label="닫기">✕</button></div>
+    <p class="small" style="margin:0 0 12px">${w?`Gemini 무료 한도가 약 ${hm(w)} 뒤에 풀려요. 그 뒤에 ‘정리하기’를 눌러 주세요.`:'Gemini 한도가 풀려 있어요. ‘정리하기’를 누르면 바로 정리해요.'}</p>
+    ${later.map(x=>`<div class="vc"><div class="vt"><img src="https://i.ytimg.com/vi/${esc(x.id)}/mqdefault.jpg" alt="" loading="lazy" onerror="this.remove()"></div><div style="flex:1;min-width:0"><b>${esc(x.title||'제목 없는 영상')}</b><div class="vm">${new Date(x.at).toLocaleDateString('ko-KR')} 넣음</div>
+      <div style="display:flex;gap:6px"><button class="vs" data-a="ldo" data-u="${esc(x.url)}">정리하기</button><button class="vs ok" data-a="ldel" data-id="${esc(x.id)}">빼기</button></div></div></div>`).join('')||'<p class="small">비어 있어요.</p>'}`);
+}
+
+/* 하루 무료 한도: 다 쓴 모델은 풀릴 때까지 건너뛴다 (요청을 아끼려고) */
+const gDaily=r=>!r.ok&&r.status===429&&/per ?day|PerDay|daily/i.test(r.err||'');
+function retryMs(t){t=String(t||'');const m=t.match(/retry in\s*(?:(\d+)h)?\s*(?:(\d+)m(?!s))?\s*(?:([\d.]+)s)?/i);if(!m||!(m[1]||m[2]||m[3]))return 0;return((+m[1]||0)*3600+(+m[2]||0)*60+(+m[3]||0))*1000}
+const hm=ms=>{const m=Math.ceil(ms/60000);return m>=60?`${Math.floor(m/60)}시간 ${m%60}분`:`${m}분`};
+let quota=store.get('quota',{});
+function quotaLeft(model){const t=quota[model]||0;return t>Date.now()?t-Date.now():0}
+function markQuota(model,r){const ms=retryMs(r.err)||6*3600e3;quota[model]=Date.now()+ms;store.set('quota',quota)}
 async function gemini(parts){
   const video=parts.some(p=>p.file_data);
   const gc={responseMimeType:'application/json',temperature:0.2};
   if(video)gc.mediaResolution='MEDIA_RESOLUTION_LOW'; // 영상은 낮은 화질로 보면 더 빠르고 저렴하다
-  let r=await callGemini(parts,gc);
-  if(!r.ok&&gc.mediaResolution&&r.status===400){delete gc.mediaResolution;r=await callGemini(parts,gc)}
+  const main=S.model||'gemini-flash-latest';
+  const models=/lite/i.test(main)?[main]:[main,LITE];
+  const note=t=>{try{geminiNote&&geminiNote(t)}catch(e){}};
+  const start=Date.now(),LIMIT=150e3;
+  let r=null,skipped='';
+  for(let mi=0;mi<models.length;mi++){
+    const M=models[mi];
+    if(quotaLeft(M)){if(!mi)skipped=M;continue}   // 오늘 한도를 다 쓴 모델은 요청하지 않는다
+    const waits=mi===0?[0,3,8]:[0,5];
+    for(let k=0;k<waits.length;k++){
+      if(waits[k]){note(`서버가 붐벼서 ${waits[k]}초 뒤 다시 시도해요 (${k}/${waits.length-1})`);await wait(waits[k]*1000)}
+      const t0=Date.now();
+      r=await callGemini(parts,gc,null,M);
+      if(!r.ok&&gc.mediaResolution&&r.status===400){delete gc.mediaResolution;r=await callGemini(parts,gc,null,M)}
+      if(r.ok){if(mi)r.lite=true;if(skipped)r.skipped=skipped;return r}
+      if(gDaily(r)){markQuota(M,r);if(!mi)skipped=M;break}   // 하루 한도: 다시 시도해도 소용없다
+      if(!gBusy(r))return r;
+      if(Date.now()-start>LIMIT)break;
+      if(Date.now()-t0>25e3)break;
+    }
+    if(Date.now()-start>LIMIT)break;
+    if(mi+1<models.length&&!quotaLeft(models[mi+1]))note('가벼운 모델(Flash-Lite)로 바꿔서 시도해요');
+  }
+  const left=Math.max(...models.map(quotaLeft));
+  if(models.every(m=>quotaLeft(m))){r=r||{ok:false,status:429};r.err=`오늘 Gemini 무료 사용량을 다 썼어요. 약 ${hm(Math.min(...models.map(quotaLeft)))} 뒤에 다시 쓸 수 있어요`;r.daily=true;return r}
+  r=r||{ok:false};
+  r.err='Gemini 서버가 지금 많이 붐벼요. 잠시 뒤 다시 시도해 주세요 ('+String(r.err||'').slice(0,80)+')';
+  r.busy=true;
   return r;
 }
 function normAI(v,extra){
@@ -671,11 +760,11 @@ function openLinkSheet(url,auto){
     <div class="opts hide" id="opts"><label class="chk"><input type="checkbox" id="o_video"${S.video?' checked':''}> 영상까지 분석 (AI 키 필요)</label>
       <label style="display:block;font-weight:700;font-size:14px;margin:12px 0 6px" for="o_desc">설명란 직접 붙여넣기 (선택)</label>
       <textarea id="o_desc" style="min-height:90px" placeholder="설명란을 자동으로 못 가져올 때 여기에 붙여넣으세요"></textarea></div>
-    <button class="btn pri full" data-a="go" id="go" style="margin-top:12px"><svg class="ico"><use href="#i-wand"/></svg>${S.key&&S.video?'AI가 영상 보고 정리하기':S.key?'AI로 레시피 정리하기':nanoOK()?'폰 AI로 레시피 정리하기':'레시피 정리하기'}</button>
+    <button class="btn pri full" data-a="go" id="go" style="margin-top:12px"><svg class="ico"><use href="#i-wand"/></svg>${S.groq||S.key?'AI로 레시피 정리하기':'레시피 정리하기'}</button>
     <ol class="stp3 hide" id="stp3"></ol>
     <div class="prog hide" id="prog"><span class="spin" id="spin"></span><span id="progt"></span></div>
     <div class="bar hide" id="bgbar"><button class="btn" data-a="xcancel">취소</button><button class="btn dark" data-a="bghide">숨기고 계속 보기</button></div>
-    ${S.key||nanoOK()?'':(A&&(nano==='downloadable'||nano==='downloading')?'<div class="keyban"><span><b>폰 내장 AI</b>를 내려받으면 키 없이 더 정확해요</span><button class="pill acc" data-go="my">설정</button></div>':'<div class="keyban"><span>AI 키를 연결하면 <b>훨씬 정확하게</b> 정리돼요</span><button class="pill acc" data-go="my">1분 연결</button></div>')}
+    ${S.key||S.groq?'':(false?'<div class="keyban"><span><b>폰 내장 AI</b>를 내려받으면 키 없이 더 정확해요</span><button class="pill acc" data-go="my">설정</button></div>':'<div class="keyban"><span>AI 키를 연결하면 <b>훨씬 정확하게</b> 정리돼요</span><button class="pill acc" data-go="my">1분 연결</button></div>')}
     <div class="note"><svg class="ico" style="width:16px;height:16px;color:var(--acc)"><use href="#i-share"/></svg>${A?'다음엔 유튜브 앱에서 <b>공유 → 레시피 서랍</b>으로 더 간단하게!':'다음엔 유튜브에서 <b>링크 복사</b> 후 <b>추가</b> 버튼을 누르면 더 간단해요!'}</div>`);
   if(auto)extract();
 }
@@ -697,6 +786,7 @@ async function extract(){
   if(exist){prog('이미 서랍에 있는 영상이라 저장된 레시피를 열었어요.',true);openView(exist.id);return}
   busy=true;const tok=++runTok,live=()=>tok===runTok;const gb=$('#go');if(gb)gb.disabled=true;
   const P=(t,e)=>{if(!live())return;if(e)stageOff();prog(t,e)};
+  geminiNote=t=>{if(!live())return;const el=$('#stp3 li.now p');if(el)el.textContent=t;else if($('#stp3')&&!$('#stp3').classList.contains('hide')){}};
   const done=rec=>{if(!live())return;busy=false;P('');stageOff();
     if($('#url')||$('#ov').classList.contains('hide')){openEdit(rec,true);if(!$('#url'))toast('레시피 정리가 끝났어요')}
     else toast('레시피 정리가 끝났어요','확인하기',()=>openEdit(rec,true))};
@@ -710,37 +800,44 @@ async function extract(){
     const base={url:watch,videoId:id,channel:meta.channel,source:'youtube'};
     const rule=parseRecipeText(meta.desc||'',meta);
     const ruleOK=rule.ingredients.length>=2&&rule.steps.length>=1;
-    let nanoErr='',videoErr='';
-    // 1) Gemini 키가 있으면 먼저: 영상 분석(켜 둔 경우) → 설명란 (내용이 가장 좋다)
-    if(S.key){
-      awake(true);
-      let res=null;
-      if(S.video){
-        stage(2,'Gemini가 영상 보는 중',A?'보통 1~2분 걸려요 · 화면은 켜 둘게요':'보통 1~2분 걸려요 · 화면을 켜 두세요');
-        res=await gemini([{file_data:{file_uri:watch}},{text:buildPrompt(meta,true)}]);
-        if(!res.ok){videoErr=res.err;res=null}
-      }
+    const hasText=!!(meta.desc||meta.transcript);
+    let textErr='',videoErr='',partial=null;
+    awake(true);
+    // 1) 설명란·자막 글 정리 (Groq → 없으면 Gemini 글)
+    if(hasText&&(S.groq||S.key)){
+      stage(2,S.groq?'설명란·자막 정리 중 (Groq)':'설명란·자막 정리 중','10~30초 걸려요');
+      const r=await textAI(buildPrompt(meta,false));
       if(!live())return;
-      if(!res&&meta.desc){stage(2,'AI가 설명란 읽는 중',videoErr?'영상 분석이 안 돼서 설명란으로 정리해요':'30초 정도 걸려요');res=await gemini([{text:buildPrompt(meta,false)}])}
-      if(res&&res.ok&&!(res.v&&res.v.error)){stage(3);done(normAI(res.v,Object.assign({},base,{title:String(res.v.title||cleanTitle(meta.title)),method:'ai'})));return}
-      if(res&&!res.ok&&!videoErr)videoErr=res.err;
-      if(res&&res.ok&&res.v&&res.v.error&&!videoErr)videoErr=res.v.error;
+      if(r.ok&&!(r.v&&r.v.error)){
+        const rec=normAI(r.v,Object.assign({},base,{title:String(r.v.title||cleanTitle(meta.title)),method:r.via||'ai'}));
+        if(!thinRecipe(r.v)){stage(3);done(rec);return}
+        partial=rec;textErr='설명란·자막에 자세한 레시피가 없어요';
+      }else textErr=r.ok?String(r.v.error):r.err;
     }
-    // 2) Gemini가 없거나 실패하면 폰 내장 AI
-    if(nanoOK()&&(meta.desc||meta.transcript)){
-      const srcText=(rule.ingredients.length>=2||!meta.transcript)?meta.desc:(meta.desc.slice(0,600)+'\n[자막]\n'+meta.transcript);
-      if(!live())return;stage(2,'폰 AI로 정리 중',videoErr?'Gemini가 안 돼서 폰 AI로 이어서 해요':'30초 정도 걸려요');
-      const res=await nanoRecipe('yt',`제목: ${meta.title}\n${srcText}`);
-      if(res.ok){const v=normAI(res.v);if(v.ingredients.length||v.steps.length){if(!CATS.includes(res.v.category))v.category=guessCat(v.title||meta.title);if(!live())return;done(Object.assign(v,base,{title:v.title||cleanTitle(meta.title),method:'nano'}));if(videoErr)toast('Gemini 연결이 안 돼서 폰 AI로 정리했어요',null,null,true);return}nanoErr='레시피를 찾지 못했어요'}
-      else nanoErr=res.err;
+    // 2) 글이 부실하면 Gemini가 영상을 직접 본다
+    if(S.key&&S.video){
+      stage(2,'Gemini가 영상 보는 중',(textErr?'설명란에 레시피가 부족해서 영상을 직접 봐요 · ':'')+'보통 1~2분 걸려요');
+      const res=await gemini([{file_data:{file_uri:watch}},{text:buildPrompt(meta,true)}]);
+      if(!live())return;
+      if(res.ok&&!(res.v&&res.v.error)){stage(3);if(res.lite)setTimeout(()=>toast(res.skipped?'오늘 기본 모델 사용량을 다 써서 가벼운 모델(Flash-Lite)로 정리했어요':'서버가 붐벼서 가벼운 모델(Flash-Lite)로 정리했어요'),400);done(normAI(res.v,Object.assign({},base,{title:String(res.v.title||cleanTitle(meta.title)),method:'ai'})));return}
+      videoErr=res.ok?String(res.v.error):res.err;
+      if(!res.ok){
+        addLater(watch,id,meta.title);renderLater();
+        busy=false;
+        P((res.daily?res.err:'Gemini가 지금 영상을 보지 못했어요 ('+String(res.err||'').slice(0,80)+')')+'. 이 영상은 ‘나중에 정리’ 목록에 넣어 뒀어요.',true);
+        return;
+      }
     }
     if(!live())return;
     busy=false;
-    // 3) 마지막: 규칙 정리
-    if(rule.ingredients.length||rule.steps.length){done(Object.assign(rule,base,{title:rule.title||cleanTitle(meta.title),method:'rule'}));if(videoErr)toast('AI 정리가 안 돼서 설명란을 그대로 정리했어요',null,null,true);return}
-    if(!meta.desc&&!meta.transcript){P('설명란을 가져오지 못했어요. 상세 옵션에 설명란을 붙여넣어 주세요.'+(videoErr?' (영상 분석 오류: '+videoErr+')':''),true);const o=$('#opts');if(o){o.classList.remove('hide');$('#o_desc').focus()}return}
-    P('레시피를 찾지 못했어요.'+(videoErr?' 영상 분석 오류: '+videoErr:nanoErr?' 폰 AI: '+nanoErr:'')+(S.key?'':' 설명란에 레시피가 없는 영상은 Gemini 키를 연결하면 영상을 보고 정리해요.'),true);
-  }finally{if(live()){busy=false;awake(false);const g2=$('#go');if(g2)g2.disabled=false}}
+    // 3) 영상을 못 보면: 일부라도 정리된 글 결과를 보여 준다
+    if(partial&&(partial.ingredients.length||partial.steps.length)){done(partial);setTimeout(()=>toast(S.key?'설명란에 레시피가 부족해 일부만 정리됐어요':'설명란에 레시피가 부족해요. Gemini 키를 연결하면 영상을 보고 정리해요',null,null,true),400);return}
+    // 키가 하나도 없을 때만 AI 없이 글을 나눠 본다
+    if(!S.groq&&!S.key&&(rule.ingredients.length||rule.steps.length)){done(Object.assign(rule,base,{title:rule.title||cleanTitle(meta.title),method:'rule'}));return}
+    if(!S.groq&&!S.key){P('AI 키가 없어요. 마이 탭에서 Groq 키(글 정리)나 Gemini 키(영상 분석)를 연결해 주세요.',true);return}
+    if(!hasText&&!S.key){P('설명란을 가져오지 못했어요. 영상을 보고 정리하려면 Gemini 키를 연결해 주세요.',true);return}
+    P('레시피를 찾지 못했어요.'+(videoErr?' 영상 분석: '+videoErr:textErr?' '+textErr:''),true);
+  }finally{if(live()){busy=false;geminiNote=null;awake(false);const g2=$('#go');if(g2)g2.disabled=false}}
 }
 
 /* ---------- 목록 ---------- */
@@ -748,7 +845,7 @@ function isEdited(r){return !!r.original&&JSON.stringify(pick(r))!==JSON.stringi
 function pick(r){return{title:r.title,servings:r.servings,time:r.time,ingredients:r.ingredients,steps:r.steps,tips:r.tips}}
 function thumbHTML(r,size){
   const src=safeSrc(thumbOf(r));
-  const lb=r.source==='mine'?'우리 집':r.method==='ai'?'YouTube AI':r.method==='nano'?'폰 AI':r.source==='shared'?'받은 레시피':'YouTube';
+  const lb=r.source==='mine'?'우리 집':r.method==='ai'||r.method==='groq'?'YouTube AI':r.method==='nano'?'폰 AI':r.source==='shared'?'받은 레시피':'YouTube';
   return `<span class="thumb"${size?` style="width:${size}px;height:${size}px"`:''}><svg class="ico" style="width:34px;height:34px"><use href="#i-pot"/></svg>${src?`<img src="${esc(src)}" alt="" loading="lazy" onerror="this.remove()">`:''}<span class="lb">${lb}</span></span>`;
 }
 function render(){
@@ -770,7 +867,7 @@ function render(){
   list.sort((a,b)=>so==='name'?a.title.localeCompare(b.title,'ko'):so==='rate'?(b.rating-a.rating)||(b.createdAt-a.createdAt):so==='cook'?(b.cooked-a.cooked)||(b.lastCooked-a.lastCooked):b.createdAt-a.createdAt);
   $('#count').textContent=visible.length+'개';
   $('#empty').classList.toggle('hide',recipes.length>0);
-  $('#qclr').classList.toggle('hide',!q);
+  $('#qclr').classList.toggle('hide',!q);renderLater();
   $('#qyt').classList.toggle('hide',!q);if(q)$('#qytl').textContent=`‘${$('#q').value.trim()}’ 유튜브에서 레시피 찾기`;
   $('#list').innerHTML=list.length||!recipes.length?list.map(r=>{
     const src=safeSrc(thumbOf(r));
@@ -905,7 +1002,7 @@ async function fridgePhoto(b64){
   const ask='사진 속 냉장고·식탁에 보이는 식재료 이름만 한국어로 골라. 요리에 쓰는 재료만, 양념병과 포장 브랜드 이름은 빼. JSON 하나만: {"items":["재료"]}';
   let v=null,err='';
   if(S.key){const r=await gemini([{inline_data:{mime_type:'image/jpeg',data:b64}},{text:ask}]);if(r.ok)v=r.v;else err=r.err}
-  else{const r=await nanoGen(ask,b64);if(r.ok)v=pickJSON(r.text);else err=String(r.text)}
+
   const it=v&&Array.isArray(v.items)?v.items.map(String).filter(Boolean):[];
   if(!it.length){const mm=$('#fmsg');if(mm)mm.textContent='재료를 알아보지 못했어요'+(err?': '+err.slice(0,80):'')+'. 글자로 넣어 주세요.';return}
   fAdd(it.join(','));openFridge();toast(`사진에서 재료 ${it.length}개를 찾았어요`);
@@ -931,20 +1028,19 @@ function openSuggest(){
   let aiHtml;
   if(ai&&ai.err)aiHtml=`<p class="small" style="color:var(--accd)">${esc(ai.err)}</p>`;
   else if(ai)aiHtml=ai.dishes.map(d=>`<button class="sug" data-a="fdish" data-q="${esc(d.name+' 레시피')}" data-t="${esc(d.name)}"><span class="h"><b>${esc(d.name)}</b><span class="small" style="flex:none">${esc(d.time||'')}</span></span>${d.uses.length?`<span class="u">${esc(d.uses.join(' · '))} 사용</span>`:''}${d.why?`<span class="u" style="color:var(--mut)">${esc(d.why)}</span>`:''}<span class="n${d.need.length?' need':''}">${esc(needTxt(d.need))}</span></button>`).join('')+'<button class="pill" data-a="fmore" style="display:block;margin:4px auto 0;min-height:44px">다른 요리 더 추천받기</button>';
-  else if(S.key||nanoOK())aiHtml='<div class="prog"><span class="spin"></span><span>AI가 요리를 고르는 중…</span></div>';
-  else aiHtml=`<p class="small">AI 추천을 받으려면 마이 탭에서 Gemini 키를 연결하거나 폰 내장 AI를 내려받아 주세요. 지금은 재료 이름으로 바로 영상을 찾을 수 있어요.</p><button class="sug" data-a="fdish" data-q="${esc(F.items.slice(0,3).join(' ')+' 요리')}" data-t="${esc(F.items.slice(0,3).join(' · '))}"><b>${esc(F.items.slice(0,3).join(' · '))} 요리 영상 찾기</b></button>`;
+  else if(S.key||S.groq)aiHtml='<div class="prog"><span class="spin"></span><span>AI가 요리를 고르는 중…</span></div>';
+  else aiHtml=`<p class="small">AI 추천을 받으려면 마이 탭에서 Groq나 Gemini 키를 연결해 주세요. 지금은 재료 이름으로 바로 영상을 찾을 수 있어요.</p><button class="sug" data-a="fdish" data-q="${esc(F.items.slice(0,3).join(' ')+' 요리')}" data-t="${esc(F.items.slice(0,3).join(' · '))}"><b>${esc(F.items.slice(0,3).join(' · '))} 요리 영상 찾기</b></button>`;
   showSheet(`<div class="shtop"><h2>지금 만들 수 있어요</h2><button class="x" data-a="back" aria-label="재료 고치기">✕</button></div>
     <p class="small" style="margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(F.items.join(' · '))}</p>
     ${dm.length?`<div class="fsec">내 서랍에서</div>${dm.map(x=>{const src=safeSrc(thumbOf(x.r));return `<button class="dmine" data-a="fmine" data-id="${esc(x.r.id)}"><span class="th">${src?`<img src="${esc(src)}" alt="" onerror="this.remove()">`:''}</span><span style="flex:1;min-width:0"><b style="display:block;font-size:15px">${esc(x.r.title)}</b><span class="small" style="color:${x.miss.length?'var(--accd)':'var(--green)'};font-weight:700">${x.miss.length?esc(needTxt(x.miss)):'재료 모두 있어요'}</span><span class="small" style="display:block">${esc([x.r.time,x.r.rating?'★ '+x.r.rating:'',x.r.cooked?x.r.cooked+'번 해 먹음':''].filter(Boolean).join(' · '))}</span></span></button>`}).join('')}`:''}
     <div class="fsec">AI 추천 · 누르면 유튜브 영상을 찾아요</div><div id="sugai">${aiHtml}</div>`,()=>openFridge());
-  if(!ai&&(S.key||nanoOK()))runSuggest(key);
+  if(!ai&&(S.key||S.groq))runSuggest(key);
 }
 async function runSuggest(key){
   const tok=++sugTok;
   const ask=`냉장고에 있는 재료: ${F.items.join(', ')}.\n${F.staples?'기본양념(소금·간장·설탕·식용유·참기름·고춧가루·마늘)과 밥은 있다고 쳐.\n':''}${F.time==='any'?'':`조리 시간은 ${F.time}분 안쪽.\n`}이 재료를 최대한 많이 쓰는, 한국 가정에서 만들기 쉬운 요리 5개를 추천해. 이름은 유튜브에서 레시피를 검색하기 좋은 흔한 이름으로 써. 없는 재료가 꼭 필요하면 need에 최소한으로 적어.\nJSON 하나만 출력: {"dishes":[{"name":"요리 이름","uses":["쓰는 재료"],"need":["더 필요한 재료"],"time":"20분","why":"한 줄 설명"}]}`;
   let v=null,err='';
-  if(S.key){const r=await gemini([{text:ask}]);if(r.ok)v=r.v;else err=r.err}
-  if(!v&&nanoOK()){const r=await nanoGen(ask);if(r.ok)v=pickJSON(r.text);else err=err||String(r.text)}
+  {const r=await textAI(ask);if(r.ok)v=r.v;else err=r.err}
   if(tok!==sugTok)return;
   const dishes=(v&&Array.isArray(v.dishes)?v.dishes:[]).map(d=>({name:String(d.name||'').trim(),uses:(Array.isArray(d.uses)?d.uses:[]).map(String),need:(Array.isArray(d.need)?d.need:[]).map(String).filter(x=>!fHave(x)),time:String(d.time||''),why:String(d.why||'')})).filter(d=>d.name).slice(0,6);
   sugCache=dishes.length?{key,dishes}:{key,err:'요리를 추천하지 못했어요'+(err?': '+err.slice(0,100).replace(/[.。\s]+$/,''):'')+'. 다시 시도해 주세요.'};
@@ -1120,7 +1216,7 @@ function resize(file,max){
 function reopenEdit(){const isNew=!recipes.some(r=>r.id===draft.id);openEdit(draft,isNew)}
 async function fillFromPhoto(b64){
   const msg=$('#fillmsg');if(msg)msg.textContent='사진 속 글자를 읽는 중…';
-  const res=S.key?await gemini([{inline_data:{mime_type:'image/jpeg',data:b64}},{text:textPrompt('photo')}]):await nanoRecipe('photo','',b64);
+  const res=S.key?await gemini([{inline_data:{mime_type:'image/jpeg',data:b64}},{text:textPrompt('photo')}]):{ok:false,err:'사진을 읽으려면 Gemini 키가 필요해요'};
   applyFill(res);
 }
 function applyFill(res){
@@ -1159,7 +1255,7 @@ function openDictation(){
 }
 async function finishDictation(){
   const t=$('#dictxt').value.trim();if(!t)return;
-  if(S.key||nanoOK()){$('#dictmsg').textContent='정리하는 중…';const res=S.key?await gemini([{text:textPrompt('voice',t)}]):await nanoRecipe('voice',t);reopenEdit();applyFill(res);return}
+  if(S.key||S.groq){$('#dictmsg').textContent='정리하는 중…';const res=await textAI(textPrompt('voice',t));reopenEdit();applyFill(res);return}
   const p=parseRecipeText(t);
   Object.assign(draft,{ingredients:p.ingredients.length?p.ingredients:draft.ingredients,steps:p.steps.length?p.steps:(p.ingredients.length?draft.steps:t.split(/\n+/)),title:draft.title||p.title});
   reopenEdit();
@@ -1256,16 +1352,9 @@ function renderMy(msg){
   const k=S.key;
   const nanoTxt={available:'사용 중 — 키 없이 휴대폰 안에서 정리해요',downloadable:'내려받으면 키 없이 쓸 수 있어요 (와이파이 권장)',downloading:'내려받는 중… '+nanoDl,unavailable:'이 휴대폰은 지원하지 않아요',checking:'확인 중…'}[nano]||('확인하지 못했어요 '+esc(nano.replace(/^error:/,'')).slice(0,60));
   $('#mybody').innerHTML=`
-    ${A?`<div class="card" style="padding:18px;margin-bottom:12px">
-      <div class="kstat"><span class="dot${nanoOK()?' on':''}"></span>폰 내장 AI (Gemini Nano)</div>
-      <p class="small" style="margin:6px 0 0">${nanoTxt}</p>
-      ${nano==='downloadable'?'<button class="btn pri full" data-a="nanodl" style="margin-top:12px">폰 내장 AI 내려받기</button>':''}
-      ${nano.startsWith('error')||nano==='unavailable'?'<button class="btn full" data-a="nanochk" style="margin-top:12px">다시 확인</button>':''}
-      <p class="small">설명란·자막, 사진, 말로 입력한 내용을 인터넷 없이 정리해요. 영상을 직접 보지는 못해요.</p>
-    </div>`:''}
     <div class="card" style="padding:18px">
-      <div class="kstat"><span class="dot${k?' on':''}"></span>${A?'Gemini 키 (선택)':'AI 키'} ${k?'연결됨':'연결 안 됨'}</div>
-      <p class="small" style="margin:6px 0 0">${k?'영상까지 보고 정확하게 정리해요. 키 끝자리 …'+esc(k.slice(-4)):A?'설명란에 레시피가 없고 말로만 설명하는 영상도, 키를 연결하면 영상을 보고 정리해요.':'키를 연결하면 영상까지 보고 정확하게 정리해요.'}</p>
+      <div class="kstat"><span class="dot${k?' on':''}"></span>Gemini 키 ${k?'연결됨':'연결 안 됨'}</div>
+      <p class="small" style="margin:6px 0 0">${k?'설명란에 레시피가 부족한 영상은 Gemini가 영상을 보고 정리해요. 키 끝자리 …'+esc(k.slice(-4)):'키를 연결하면 설명란에 레시피가 없는 영상(쇼츠 등)도 영상을 보고 정리해요.'}</p>
       ${k?'':`<button class="btn pri full" data-a="getkey" style="margin-top:14px"><svg class="ico"><use href="#i-key"/></svg>무료 키 받기 (1분)</button>
       <ol class="steps3"><li>버튼을 누르면 구글 키 발급 화면이 열려요</li><li><b>Create API key</b>를 누르고 <b>복사</b></li><li>${A?'이 앱으로 돌아오면 자동으로 입력돼요':'돌아와서 아래 칸에 붙여넣고 ‘저장하고 테스트’'}</li></ol>`}
       <label style="display:block;font-weight:700;font-size:14px;margin:14px 0 6px" for="m_key">${k?'키 바꾸기':'직접 붙여넣기'}</label>
@@ -1273,6 +1362,16 @@ function renderMy(msg){
       <div class="bar"><button class="btn dark" data-a="savekey">저장하고 테스트</button>${k?'<button class="btn" data-a="delkey">키 지우기</button>':'<button class="btn" data-a="pastekey">붙여넣기</button>'}</div>
       <p class="small" id="kmsg">${esc(msg||'')}</p>
       <p class="small">키는 이 휴대폰에만 저장돼요. 구글 무료 등급은 입력한 내용이 구글 서비스 개선에 쓰일 수 있고, 하루 사용량 한도가 있어요.</p>
+    </div>
+    <div class="card" style="padding:18px;margin-top:12px">
+      <div class="kstat"><span class="dot${S.groq?' on':''}"></span>Groq 키 ${S.groq?'연결됨':'연결 안 됨'} <span class="small" style="font-weight:400">(추천)</span></div>
+      <p class="small" style="margin:6px 0 0">${S.groq?'설명란·자막에 있는 레시피는 Groq가 정리해요. Gemini 한도를 아껴요. 키 끝자리 …'+esc(S.groq.slice(-4)):'설명란·자막 정리를 무료로 넉넉하게 맡겨요. 그러면 Gemini 하루 한도는 영상을 봐야 하는 경우에만 써요.'}</p>
+      ${S.groq?'':`<button class="btn pri full" data-a="getgroq" style="margin-top:14px"><svg class="ico"><use href="#i-key"/></svg>무료 Groq 키 받기</button>
+      <ol class="steps3"><li>버튼을 누르면 Groq 키 화면이 열려요 (구글 계정으로 가입, 카드 필요 없음)</li><li><b>Create API Key</b>를 누르고 <b>복사</b></li><li>돌아와서 아래 칸에 붙여넣고 ‘저장하고 테스트’</li></ol>`}
+      <label style="display:block;font-weight:700;font-size:14px;margin:14px 0 6px" for="m_groq">${S.groq?'키 바꾸기':'직접 붙여넣기'}</label>
+      <input id="m_groq" type="password" value="${esc(S.groq||'')}" autocomplete="off" placeholder="gsk_ 로 시작">
+      <div class="bar"><button class="btn dark" data-a="savegroq">저장하고 테스트</button>${S.groq?'<button class="btn" data-a="delgroq">키 지우기</button>':'<button class="btn" data-a="pastegroq">붙여넣기</button>'}</div>
+      <p class="small" id="gmsg"></p>
     </div>
     <div class="card" style="padding:18px;margin-top:12px">
       <h3 style="font-size:17px">정리 옵션</h3>
@@ -1289,14 +1388,21 @@ function renderMy(msg){
       <p class="small" id="bmsg"></p>
     </div>
     <button class="btn full" data-go="guide" style="margin-top:12px"><svg class="ico"><use href="#i-bulb"/></svg>사용 방법 보기</button>
-    <p class="small" style="text-align:center;margin-top:16px">레시피 서랍 1.8</p>`;
+    <p class="small" style="text-align:center;margin-top:16px">레시피 서랍 2.0</p>`;
 }
 async function testKey(){
   $('#kmsg').textContent='확인 중…';
   const g=await gemini([{text:'{"ok":true} 만 출력해'}]);
-  $('#kmsg').textContent=g.ok?'연결 성공! 이제 AI로 정리돼요.':'연결 실패: '+g.err;
-  toast(g.ok?'AI 키가 연결됐어요':'키 연결에 실패했어요',null,null,!g.ok);
-  return g.ok;
+  const main=S.model||'gemini-flash-latest';
+  let msg;
+  if(g.ok&&g.skipped)msg=`키는 정상이에요. 기본 모델은 오늘 무료 사용량을 다 써서, 약 ${hm(quotaLeft(main))} 동안은 가벼운 모델(Flash-Lite)로 정리해요.`;
+  else if(g.ok)msg='연결 성공! 이제 AI로 정리돼요.';
+  else if(g.daily)msg='키는 정상이에요. '+g.err+'.';
+  else msg='연결 실패: '+g.err;
+  $('#kmsg').textContent=msg;
+  const okish=g.ok||g.daily;
+  toast(okish?'AI 키가 연결돼 있어요':'키 연결에 실패했어요',null,null,!okish);
+  return okish;
 }
 window.onClipboard=t=>{
   t=String(t||'').trim();
@@ -1337,6 +1443,7 @@ document.addEventListener('click',async e=>{
   const mic=e.target.closest('[data-mic]');if(mic){startVoice(mic.dataset.mic);return}
 });
 async function readClip(){try{if(A&&A.readClipboard)return A.readClipboard()||'';return await navigator.clipboard.readText()}catch(e){return''}}
+$('#later').addEventListener('click',e=>{if(e.target.closest('[data-a2="later"]'))openLater()});
 $('#qyt').addEventListener('click',()=>{const q=$('#q').value.trim();if(q)openVideos(q+' 레시피',q,null)});
 $('#qclr').addEventListener('click',e=>{e.preventDefault();$('#q').value='';render()});
 $('#hclip').addEventListener('click',e=>{const x=e.target.closest('[data-clipx]');if(x){e.stopPropagation();store.set('clipSkip',x.dataset.clipx);$('#hclip').innerHTML='';return}const g=e.target.closest('[data-clipgo]');if(g){$('#hclip').innerHTML='';openLinkSheet(g.dataset.clipgo,true)}});
@@ -1355,7 +1462,7 @@ $('#fab').addEventListener('click',async()=>{
     <button data-a="m_fridge"><span class="sq"><svg class="ico"><use href="#i-search"/></svg></span><span><b>냉장고 재료로 찾기</b><small>있는 재료로 만들 요리와 유튜브 영상을 찾아요</small></span></button>
     <button data-a="m_yt"><span class="sq"><svg class="ico"><use href="#i-link"/></svg></span><span><b>링크 붙여넣기</b><small>카톡·블로그에서 받은 유튜브 링크</small></span></button>
     <button data-a="m_mine"><span class="sq"><svg class="ico"><use href="#i-pen"/></svg></span><span><b>나만의 레시피 직접 쓰기</b><small>우리 집 레시피를 기록해요</small></span></button>
-    <button data-a="m_photo"><span class="sq"><svg class="ico"><use href="#i-cam"/></svg></span><span><b>사진으로 등록</b><small>요리책·손글씨 사진을 AI가 읽어요${S.key||nanoOK()?'':' (AI 필요)'}</small></span></button>
+    <button data-a="m_photo"><span class="sq"><svg class="ico"><use href="#i-cam"/></svg></span><span><b>사진으로 등록</b><small>요리책·손글씨 사진을 AI가 읽어요${S.key?'':' (Gemini 키 필요)'}</small></span></button>
     <button data-a="m_voice"><span class="sq"><svg class="ico"><use href="#i-mic"/></svg></span><span><b>말로 등록</b><small>재료와 만드는 법을 말하면 받아 적어요</small></span></button>
   </div>`);
 });
@@ -1390,13 +1497,15 @@ $('#sheet').addEventListener('click',async e=>{
   if(a==='paste'){const t=(await readClip()).trim();if(t)$('#url').value=t;else{$('#url').focus();toast('주소 칸을 길게 눌러 붙여넣어 주세요.',null,null,true)}return}
   if(a==='m_mine'){openEdit(newMine(),true);return}
   if(a==='m_fridge'){openFridge();return}
+  if(a==='ldo'){openLinkSheet(el.dataset.u,true);backFn=()=>openLater();return}
+  if(a==='ldel'){later=later.filter(x=>x.id!==el.dataset.id);saveLater();renderLater();openLater();return}
   if(a==='fadd'){fAdd($('#fin').value);$('#fin').value='';openFridge();setTimeout(()=>$('#fin')&&$('#fin').focus(),30);return}
   if(a==='fx'){F.items=F.items.filter(x=>x!==el.dataset.v);saveF();openFridge();return}
   if(a==='fclear'){F.items=[];saveF();openFridge();return}
   if(a==='fstaple'){F.staples=!F.staples;saveF();openFridge();return}
   if(a==='ftime'){F.time=el.dataset.v;saveF();openFridge();return}
   if(a==='fshop'){const b=shop.filter(x=>x.done).map(x=>x.name);if(!b.length){toast('장보기에서 산 것으로 체크한 재료가 없어요',null,null,true);return}const n0=F.items.length;fAdd(b.join(','));openFridge();const n=F.items.length-n0;toast(n?`산 재료 ${n}개를 넣었어요`:'산 재료가 이미 다 들어 있어요');return}
-  if(a==='fphoto'){if(!S.key&&!nanoOK()){$('#fmsg').textContent='사진으로 넣으려면 마이 탭에서 Gemini 키를 연결하거나 폰 내장 AI를 내려받아 주세요.';return}pickPhoto('fridge');return}
+  if(a==='fphoto'){if(!S.key){$('#fmsg').textContent='사진으로 넣으려면 마이 탭에서 Gemini 키를 연결해 주세요.';return}pickPhoto('fridge');return}
   if(a==='fgo'){if(!F.items.length){toast('재료를 하나 이상 넣어 주세요',null,null,true);return}openSuggest();return}
   if(a==='fmore'){sugCache=null;openSuggest();return}
   if(a==='fdish'){openVideos(el.dataset.q,el.dataset.t,'sug');return}
@@ -1405,9 +1514,9 @@ $('#sheet').addEventListener('click',async e=>{
   if(a==='vopen'){openExt(el.dataset.u);return}
   if(a==='vyt'){openExt('https://www.youtube.com/results?search_query='+encodeURIComponent(el.dataset.q));return}
   if(a==='vsave'){if(busy){toast('다른 레시피를 정리하고 있어요. 끝난 뒤 눌러 주세요',null,null,true);return}const q=vCur.q,t=vCur.t,fr=vCur.from;vSaving=el.dataset.id;openLinkSheet(el.dataset.u,true);backFn=()=>openVideos(q,t,fr);return}
-  if(a==='m_photo'){if(!S.key&&!nanoOK()){go('my');renderMy('사진으로 등록하려면 폰 내장 AI를 내려받거나 Gemini 키를 연결해 주세요.');return}openEdit(newMine(),true);pickPhoto('ocr');return}
+  if(a==='m_photo'){if(!S.key){go('my');renderMy('사진으로 등록하려면 Gemini 키를 연결해 주세요.');return}openEdit(newMine(),true);pickPhoto('ocr');return}
   if(a==='m_voice'){openEdit(newMine(),true);readForm();openDictation();return}
-  if(a==='ocr'){if(!S.key&&!nanoOK()){$('#fillmsg').textContent='사진으로 채우려면 마이 탭에서 폰 내장 AI를 내려받거나 Gemini 키를 연결해 주세요.';return}readForm();pickPhoto('ocr');return}
+  if(a==='ocr'){if(!S.key){$('#fillmsg').textContent='사진으로 채우려면 마이 탭에서 Gemini 키를 연결해 주세요.';return}readForm();pickPhoto('ocr');return}
   if(a==='dict'){readForm();openDictation();return}
   if(a==='dictdone'){finishDictation();return}
   if(a==='photo'){readForm();pickPhoto('photo');return}
@@ -1439,6 +1548,11 @@ $('#mybody').addEventListener('click',async e=>{
   if(a==='nanochk'){nano='checking';renderMy();A&&A.aiCheck&&A.aiCheck();return}
   if(a==='getkey'){A&&A.watchClipboard(true);if(!A)keyPending=true;openExt('https://aistudio.google.com/apikey');$('#kmsg').textContent='키를 복사한 뒤 이 앱으로 돌아오세요.';return}
   if(a==='pastekey'){try{const t=(await navigator.clipboard.readText()).trim();if(t)$('#m_key').value=t}catch(err){$('#kmsg').textContent='입력칸을 길게 눌러 붙여넣어 주세요.'}return}
+  if(a==='getgroq'){openExt('https://console.groq.com/keys');return}
+  if(a==='pastegroq'){const t=(await readClip()).trim();if(t)$('#m_groq').value=t;else $('#gmsg').textContent='복사한 키가 없어요. 칸을 길게 눌러 붙여넣어 주세요.';return}
+  if(a==='delgroq'){S.groq='';saveS();renderMy();toast('Groq 키를 지웠어요');return}
+  if(a==='savegroq'){const t=$('#m_groq').value.trim();if(!t){$('#gmsg').textContent='키를 넣어 주세요.';return}S.groq=t;saveS();$('#gmsg').textContent='확인 중…';
+    const r=await groqCall('{"ok":true} 를 JSON으로만 출력해');renderMy();$('#gmsg').textContent=r.ok?'연결 성공! 이제 설명란·자막은 Groq가 정리해요.':'연결 실패: '+r.err;toast(r.ok?'Groq 키가 연결됐어요':'Groq 키 연결에 실패했어요',null,null,!r.ok);return}
   if(a==='savekey'){const t=$('#m_key').value.trim();if(!t){$('#kmsg').textContent='키를 넣어 주세요.';return}S.key=t;saveS();render();const ok=await testKey();renderMy(ok?'연결 성공! 이제 AI로 정리돼요.':$('#kmsg').textContent);return}
   if(a==='delkey'){if(!twice('dk',el,'한 번 더 누르면 지워요'))return;S.key='';saveS();render();renderMy('키를 지웠어요.');return}
   if(a==='export'){const t=JSON.stringify(recipes.map(r=>Object.assign({},r,{photo:''})));shareTxt(t);return}
@@ -1487,7 +1601,7 @@ window.onShared=t=>{
 let keyPending=false;
 hello();render();badge();setTimeout(checkClip,600);
 let shared='';if(A)shared=A.takeShared();
-if(A&&A.aiCheck){try{A.aiCheck()}catch(e){nano='none'}const gn=$('#gnote');if(gn)gn.textContent='갤럭시 S25 같은 최신 폰은 폰 내장 AI로 키 없이 정리돼요. 영상까지 보려면 Gemini 키를 연결하세요.'}
+
 if(!A){
   // 웹(아이폰): 안내 문구를 '링크 복사 → + 버튼' 흐름으로
   const gs=document.querySelectorAll('.gstep');
